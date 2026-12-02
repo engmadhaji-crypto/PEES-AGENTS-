@@ -1,0 +1,6 @@
+.git
+node_modules
+android
+data
+*.db
+*.apk

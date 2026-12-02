@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' }
+apply plugin: 'realm-android'
+
+def serverUrl = (project.findProperty('serverUrl') ?: '').toString().replace('\\', '\\\\').replace('"', '\\"')
+android { namespace 'com.pees.app'; compileSdk 35
+    buildFeatures { buildConfig true }
+    defaultConfig { applicationId 'com.pees.app'; minSdk 24; targetSdk 35; versionCode 2; versionName '1.1'; buildConfigField 'String', 'SERVER_URL', '"' + serverUrl + '"' }
+}
+
+dependencies {
+    implementation 'io.realm:realm-android-library:10.19.0'
+    implementation 'androidx.room:room-runtime:2.6.1'
+    annotationProcessor 'androidx.room:room-compiler:2.6.1'
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
+    implementation 'androidx.biometric:biometric:1.1.0'
+}
+
+// The web UI is intentionally bundled so the app remains usable offline.
+tasks.register('syncWebUi', Copy) {
+    from(rootProject.projectDir.parentFile) { include 'index.html'; include 'room-test.html' }
+    into(layout.projectDirectory.dir('src/main/assets'))
+}
+preBuild.dependsOn syncWebUi

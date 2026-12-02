@@ -1,0 +1,11 @@
+{
+  "name": "PESS — إدارة المبيعات والتحصيل",
+  "short_name": "PESS",
+  "start_url": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#f1f5f9",
+  "theme_color": "#002244",
+  "description": "إدارة العملاء والعقود والدفعات والتقارير والمزامنة السحابية"
+}

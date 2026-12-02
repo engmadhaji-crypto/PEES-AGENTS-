@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>اختبار PESS Room</title>
+<style>
+body{font-family:Tahoma,Arial,sans-serif;background:#f1f5f9;color:#0f172a;margin:0;padding:20px}.card{max-width:680px;margin:auto;background:#fff;border-radius:16px;padding:20px;box-shadow:0 2px 10px #0002}button{min-height:44px;border:0;border-radius:10px;padding:0 16px;background:#002244;color:#fff;font-weight:700;margin:4px}textarea{width:100%;min-height:180px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:10px;direction:ltr}#status{padding:12px;background:#e2e8f0;border-radius:10px;margin:12px 0}.ok{background:#dcfce7!important;color:#166534}.bad{background:#fee2e2!important;color:#991b1b}.muted{color:#64748b;font-size:13px}
+</style></head>
+<body><main class="card">
+<h2>اختبار قاعدة Room المحلية</h2>
+<p class="muted">هذه الصفحة لا تستخدم localStorage ولا IndexedDB. على Android تستدعي Room عبر AndroidBridge. في المتصفح تستخدم الذاكرة فقط لأغراض الاختبار.</p>
+<div id="status">جاري الفحص...</div>
+<label>بيانات اختبار JSON</label>
+<textarea id="payload">{"test":"PESS Room","value":484250,"date":""}</textarea>
+<div><button onclick="save()">حفظ في Room</button><button onclick="load()">تحميل من Room</button><button onclick="clearView()">مسح العرض</button><button onclick="downloadBackup()">تنزيل نسخة اختبار</button></div>
+<pre id="output"></pre>
+</main>
+<script>
+let memory='';
+const android=()=>window.AndroidBridge&&typeof AndroidBridge.roomSave==='function';
+const status=document.querySelector('#status'), output=document.querySelector('#output'), input=document.querySelector('#payload');
+function setStatus(text,ok){status.textContent=text;status.className=ok?'ok':'bad'}
+function save(){const value=input.value;try{JSON.parse(value)}catch(e){setStatus('JSON غير صالح: '+e.message,false);return}try{const ok=android()?AndroidBridge.roomSave(value):(memory=value,true);setStatus(ok?'تم الحفظ بنجاح في '+(android()?'Room':'ذاكرة الاختبار'):'فشل الحفظ',!!ok);output.textContent=value}catch(e){setStatus('خطأ الحفظ: '+e.message,false)}}
+function load(){try{const value=android()?AndroidBridge.roomLoad():memory;if(!value){setStatus('لا توجد بيانات محفوظة بعد',false);return}input.value=value;output.textContent=value;setStatus('تم التحميل من '+(android()?'Room':'ذاكرة الاختبار'),true)}catch(e){setStatus('خطأ التحميل: '+e.message,false)}}
+function clearView(){output.textContent='';setStatus(android()?(AndroidBridge.roomStatus()||'Room جاهزة'):'وضع المتصفح: ذاكرة مؤقتة',true)}
+function downloadBackup(){const blob=new Blob([input.value],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='pess-room-test.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+setStatus(android()?('Room: '+(AndroidBridge.roomStatus()||'جاهزة')):'المتصفح: Room غير متاحة — الاختبار في الذاكرة فقط',!!android());
+</script></body></html>
