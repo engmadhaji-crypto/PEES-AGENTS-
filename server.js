@@ -68,14 +68,23 @@ const srv = http.createServer(async (req, res) => {
       if (u.pathname === '/api/data' && req.method === 'GET') return send(200, { rev: rev(), data: readAll() });
       if (u.pathname === '/api/data' && req.method === 'PUT') { const b = JSON.parse(await body(req)); if (b.baseRev !== -1 && b.baseRev !== rev()) return send(409, { error: 'conflict', rev: rev() }); return send(200, { rev: writeAll(b.data) }); }
       const userRole = roleFor(req);
+      if (u.pathname === '/api/ai/status' && req.method === 'GET') return send(200, { ok: true, configured: !!process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash', role: userRole });
       if (u.pathname === '/api/ai/query' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, await aiAssistant.answer(b.message, { role: userRole, today: new Date().toISOString().slice(0, 10) })); }
       if (u.pathname === '/api/ai/chat' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, await aiAssistant.chat(b.sessionId || req.headers['x-ai-session'], b.message, userRole)); }
       if (u.pathname === '/api/ai/session/clear' && req.method === 'POST') { const b = JSON.parse(await body(req)); aiAssistant.clearSession(b.sessionId || req.headers['x-ai-session']); return send(200, { ok: true }); }
       if (u.pathname === '/api/ai/quick' && req.method === 'POST') {
         const b = JSON.parse(await body(req));
-        const prompts = { expiring_contracts: 'اعرض العقود المنتهية أو التي يقترب انتهاؤها خلال 30 يومًا، واحسب تاريخ الانتهاء من تاريخ العقد ومدة العقد المسجلين فقط.', monthly_payments: 'اعرض تقرير دفعات الشهر الحالي حسب التاريخ المسجل في قاعدة البيانات فقط.', followups: 'استخرج مهام المتابعة من ملاحظات المكالمات والموظفين ونظمها حسب العميل.' };
+        const prompts = {
+          schedule_installments: 'أريد جدولة أقساط لعميل. لا تنشئ أو تعدل أي سجل؛ اعرض فقط أن المستخدم سيختار العميل والعقد من نافذة التطبيق، ثم اشرح جدول الأقساط اعتمادًا على إجمالي العقد ومدة التقسيط وتاريخ العقد المسجلين فقط. إذا نقص أي حقل فاذكره.',
+          record_payment: 'أريد تسجيل دفعة جديدة. لا تحفظ أي شيء؛ اعرض فقط أن المستخدم سيختار العميل والعقد من نافذة التطبيق، واذكر الحقول المطلوبة للتسجيل دون اختراع مبلغ أو تاريخ.',
+          contract_overpayments: 'افحص جميع العقود، واحسب مجموع دفعات كل عقد، وقارنه بقيمة العقد الأساسية المسجلة. اعرض فقط العقود التي تجاوز مجموع دفعاتها قيمة العقد، مع العميل ورقم العقد والقيمة والدفعات والفرق، ولا تخترع بيانات.',
+          profit_discounts: 'أعطني تقريرًا مفصلًا بجميع الأرباح الإضافية والخصومات المسجلة في النظام. احسب من القيم المسجلة فقط، وافصل الخصم عن الربح، واذكر العملاء والعقود والقيم والإجماليات.',
+          overdue_balances: 'من هم العملاء المتأخرون عن السداد؟ ومن هم أصحاب أعلى مبالغ متبقية؟ استخدم حالة العقود والمتبقي المحسوب من البيانات المسجلة فقط، واعرض ترتيبًا واضحًا دون اختراع تواريخ.',
+          top_10_profit: 'اعرض جدولًا بأعلى 10 عملاء تحقيقًا للأرباح في النظام مرتبًا من الأعلى إلى الأقل. احسب الربح من إجمالي العقد ناقص التكلفة والخصم وفق البيانات المسجلة فقط، واذكر العملاء والقيم والعقود المستخدمة.'
+        };
         if (!prompts[b.command]) return send(400, { error: 'unknown_quick_command' });
-        return send(200, await aiAssistant.chat(b.sessionId || req.headers['x-ai-session'], prompts[b.command], userRole));
+        const result = await aiAssistant.chat(b.sessionId || req.headers['x-ai-session'], prompts[b.command], userRole);
+        return send(200, { ...result, quickAction: b.command === 'schedule_installments' ? 'open_schedule' : b.command === 'record_payment' ? 'open_payment' : null });
       }
       if (u.pathname === '/api/ai/proposal' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, await aiAssistant.propose(b.instruction, { role: userRole })); }
       if (u.pathname === '/api/ai/commit' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, aiAssistant.commit(b.confirmationToken, b.confirm === true, userRole)); }
