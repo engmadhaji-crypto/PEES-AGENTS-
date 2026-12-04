@@ -6,3 +6,4 @@
 - [ ] تطبيق Android يضم الواجهة ويستفيد من عنوان Backend عند البناء باستخدام `-PserverUrl`.
 - [ ] PWA manifest وservice worker متاحان للتثبيت من المتصفح.
 - [ ] اختبارات Smoke وBuild Android ناجحة.
+- [x] زر تصدير نسخة JSON يحفظ نسخة متوافقة في المتصفح أو Downloads/PESS على Android.
