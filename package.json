@@ -1,1 +1,1 @@
-{ "name": "pess-server", "version": "1.0.0", "private": true, "scripts": { "start": "node --no-warnings server.js", "test": "node test/smoke.js && node test/backup-v2.js && node test/accounting-rules.js" }, "engines": { "node": ">=22.12" } }
+{ "name": "pess-server", "version": "1.0.0", "private": true, "scripts": { "start": "node --no-warnings server.js", "test": "node test/smoke.js && node test/backup-v2.js && node test/accounting-rules.js && node test/ai-assistant.js" }, "engines": { "node": ">=22.12" } }

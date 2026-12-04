@@ -2,6 +2,7 @@
 // PESS V27 server — يتطلب Node.js 22.12 أو أحدث.
 const http = require('http'), fs = require('fs'), path = require('path');
 const { DatabaseSync } = require('node:sqlite');
+const { createAssistant } = require('./ai-assistant');
 const PORT = +process.env.PORT || 3000, TOKEN = process.env.PESS_TOKEN || '';
 const DBF = process.env.PESS_DB || path.join(__dirname, 'data', 'pess.db');
 const ORIGINS = new Set((process.env.PESS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean));
@@ -12,6 +13,14 @@ db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
 try { db.exec("ALTER TABLE contracts ADD COLUMN sub TEXT NOT NULL DEFAULT ''"); } catch (e) { /* موجود */ }
 db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
 const J = s => { try { return JSON.parse(s) } catch (e) { return {} } };
+const USER_ROLES = J(process.env.PESS_USER_ROLES || '{}');
+const roleFor = req => {
+  const token = String(req.headers['x-token'] || '');
+  const configured = USER_ROLES[token] || process.env.PESS_DEFAULT_ROLE;
+  if (configured) return ['viewer', 'staff', 'admin'].includes(configured) ? configured : 'viewer';
+  if (process.env.NODE_ENV !== 'production' && ['viewer', 'staff', 'admin'].includes(req.headers['x-user-role'])) return req.headers['x-user-role'];
+  return 'viewer';
+};
 const getMeta = k => { const r = db.prepare('SELECT v FROM meta WHERE k=?').get(k); return r ? r.v : null };
 const setMeta = (k, v) => db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, String(v));
 const rev = () => +getMeta('rev') || 0;
@@ -41,12 +50,13 @@ function writeAll(d) {
     setMeta('doc', JSON.stringify({ company: d.company || {}, schema: d.schema || {}, lists: d.lists || null, m1: d.m1 || 0 })); const r = rev() + 1; setMeta('rev', r); db.exec('COMMIT'); return r;
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
+const aiAssistant = createAssistant({ readAll, writeAll, currentRev: rev });
 const body = req => new Promise((ok, no) => { let b = '', n = 0; req.on('data', c => { n += c.length; if (n > 30e6) { no(new Error('too large')); req.destroy() } else b += c }); req.on('end', () => ok(b)); req.on('error', no) });
-const staticFiles = { '/manifest.json': ['manifest.json', 'application/manifest+json; charset=utf-8'], '/sw.js': ['sw.js', 'application/javascript; charset=utf-8'] };
+const staticFiles = { '/manifest.json': ['manifest.json', 'application/manifest+json; charset=utf-8'], '/sw.js': ['sw.js', 'application/javascript; charset=utf-8'], '/ai-assistant.html': ['ai-assistant.html', 'text/html; charset=utf-8'] };
 const srv = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); const origin = req.headers.origin;
   const allowOrigin = origin && (ORIGINS.has(origin) || ORIGINS.has('*')) ? origin : (ORIGINS.has('*') ? '*' : undefined);
-  const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'no-referrer', ...(allowOrigin ? { 'Access-Control-Allow-Origin': allowOrigin, 'Access-Control-Allow-Headers': 'Content-Type, x-token', 'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS', 'Vary': 'Origin' } : {}) };
+  const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'no-referrer', ...(allowOrigin ? { 'Access-Control-Allow-Origin': allowOrigin, 'Access-Control-Allow-Headers': 'Content-Type, x-token, x-ai-session, x-user-role', 'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS', 'Vary': 'Origin' } : {}) };
   const send = (c, o, t = 'application/json; charset=utf-8') => { res.writeHead(c, { 'Content-Type': t, ...headers }); res.end(typeof o === 'string' ? o : JSON.stringify(o)) };
   try {
     if (req.method === 'OPTIONS') return send(204, '');
@@ -57,10 +67,26 @@ const srv = http.createServer(async (req, res) => {
       if (TOKEN && req.headers['x-token'] !== TOKEN) return send(401, { error: 'unauthorized' });
       if (u.pathname === '/api/data' && req.method === 'GET') return send(200, { rev: rev(), data: readAll() });
       if (u.pathname === '/api/data' && req.method === 'PUT') { const b = JSON.parse(await body(req)); if (b.baseRev !== -1 && b.baseRev !== rev()) return send(409, { error: 'conflict', rev: rev() }); return send(200, { rev: writeAll(b.data) }); }
+      const userRole = roleFor(req);
+      if (u.pathname === '/api/ai/query' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, await aiAssistant.answer(b.message, { role: userRole, today: new Date().toISOString().slice(0, 10) })); }
+      if (u.pathname === '/api/ai/chat' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, await aiAssistant.chat(b.sessionId || req.headers['x-ai-session'], b.message, userRole)); }
+      if (u.pathname === '/api/ai/session/clear' && req.method === 'POST') { const b = JSON.parse(await body(req)); aiAssistant.clearSession(b.sessionId || req.headers['x-ai-session']); return send(200, { ok: true }); }
+      if (u.pathname === '/api/ai/quick' && req.method === 'POST') {
+        const b = JSON.parse(await body(req));
+        const prompts = { expiring_contracts: 'اعرض العقود المنتهية أو التي يقترب انتهاؤها خلال 30 يومًا، واحسب تاريخ الانتهاء من تاريخ العقد ومدة العقد المسجلين فقط.', monthly_payments: 'اعرض تقرير دفعات الشهر الحالي حسب التاريخ المسجل في قاعدة البيانات فقط.', followups: 'استخرج مهام المتابعة من ملاحظات المكالمات والموظفين ونظمها حسب العميل.' };
+        if (!prompts[b.command]) return send(400, { error: 'unknown_quick_command' });
+        return send(200, await aiAssistant.chat(b.sessionId || req.headers['x-ai-session'], prompts[b.command], userRole));
+      }
+      if (u.pathname === '/api/ai/proposal' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, await aiAssistant.propose(b.instruction, { role: userRole })); }
+      if (u.pathname === '/api/ai/commit' && req.method === 'POST') { const b = JSON.parse(await body(req)); return send(200, aiAssistant.commit(b.confirmationToken, b.confirm === true, userRole)); }
       if (u.pathname === '/api/sql' && req.method === 'POST') { const { sql } = JSON.parse(await body(req)); const query = String(sql || '').trim(); if (!/^select\b/i.test(query) || /;|\b(insert|update|delete|drop|alter|pragma|attach|detach|vacuum|replace)\b/i.test(query)) return send(400, { error: 'read_only_select_required' }); const ro = new DatabaseSync(DBF, { readOnly: true }); try { return send(200, { rows: ro.prepare(query).all().slice(0, 5000) }) } finally { ro.close() } }
     }
     send(404, { error: 'not found' });
-  } catch (e) { send(500, { error: String(e.message || e) }); }
+  } catch (e) {
+    const code = e && e.code;
+    const status = code === 'AI_NOT_CONFIGURED' ? 503 : code === 'STALE_PROPOSAL' ? 409 : code === 'ROLE_FORBIDDEN' ? 403 : code === 'INVALID_INPUT' || code === 'INVALID_PROPOSAL' || code === 'INVALID_PROPOSAL_TOKEN' || code === 'EXPIRED_PROPOSAL' || code === 'CONFIRMATION_REQUIRED' ? 400 : code === 'AI_PROVIDER_ERROR' || code === 'AI_EMPTY_RESPONSE' || code === 'AI_INVALID_JSON' ? 502 : 500;
+    send(status, { error: code || 'server_error', message: String(e.message || e) });
+  }
 });
 function backup() { try { const dir = path.join(path.dirname(DBF), 'backups'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, 'pess-' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '.db'); if (!fs.existsSync(f)) db.exec("VACUUM INTO '" + f.replace(/'/g, "''") + "'"); fs.readdirSync(dir).sort().slice(0, -20).forEach(x => fs.unlinkSync(path.join(dir, x))); } catch (e) { console.error('backup failed:', e.message); } }
 backup(); setInterval(backup, 6 * 3600e3).unref();
